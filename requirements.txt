@@ -3,3 +3,4 @@ pyautogui
 Pillow
 requests
 PySocks
+Flask
