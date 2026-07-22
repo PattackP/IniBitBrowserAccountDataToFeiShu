@@ -7,9 +7,15 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtGui import QFont, QCursor
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
-from config import TARGET_WINDOW_COUNT, POLL_INTERVAL, BIT_BROWSER_PORT, API_HOST, API_PORT
+from config import (
+    TARGET_WINDOW_COUNT, POLL_INTERVAL, BIT_BROWSER_PORT, API_HOST, API_PORT,
+    FEISHU_APP_ID, FEISHU_APP_SECRET, FEISHU_SPREADSHEET_TOKEN, FEISHU_SHEET_ID,
+)
 from window_pool_manager import WindowPoolManager
 from api_server import run_api
+from proxy_queue import ProxyQueue
+from proxy_scheduler import ProxyScheduler
+from feishu_client import FeishuClient
 
 
 class PoolManagerThread(QThread):
@@ -26,12 +32,15 @@ class PoolManagerThread(QThread):
 
 
 class ApiServerThread(QThread):
-    def __init__(self, manager):
+    def __init__(self, manager, proxy_queue, feishu_client, bit_port):
         super().__init__()
         self.manager = manager
+        self.proxy_queue = proxy_queue
+        self.feishu_client = feishu_client
+        self.bit_port = bit_port
 
     def run(self):
-        run_api(self.manager)
+        run_api(self.manager, proxy_queue=self.proxy_queue, feishu_client=self.feishu_client, bit_port=self.bit_port)
 
 
 class BitWindowPoolGUI(QMainWindow):
@@ -41,6 +50,9 @@ class BitWindowPoolGUI(QMainWindow):
         self.manager_thread = None
         self.api_thread = None
         self.status_timer = None
+        self.proxy_queue = None
+        self.feishu_client = None
+        self.proxy_scheduler = None
         self.init_ui()
 
     def init_ui(self):
@@ -92,6 +104,7 @@ class BitWindowPoolGUI(QMainWindow):
 
         self.group_combo = QComboBox()
         self.group_combo.setFont(self.font_normal)
+        self.group_combo.currentTextChanged.connect(self.on_group_changed)
         group_label = QLabel("选择分组：")
         group_label.setFont(self.font_bold)
         form_layout.addRow(group_label, self.group_combo)
@@ -204,13 +217,22 @@ class BitWindowPoolGUI(QMainWindow):
         self.manager_thread = PoolManagerThread(self.manager)
         self.manager_thread.start()
 
-        self.api_thread = ApiServerThread(self.manager)
+        # 初始化代理队列 / 飞书客户端 / 代理调度器
+        self.proxy_queue = ProxyQueue()
+        self.feishu_client = FeishuClient(
+            FEISHU_APP_ID, FEISHU_APP_SECRET,
+            FEISHU_SPREADSHEET_TOKEN, FEISHU_SHEET_ID,
+        )
+        self.proxy_scheduler = ProxyScheduler(self.feishu_client, self.proxy_queue)
+        self.proxy_scheduler.start()
+
+        self.api_thread = ApiServerThread(self.manager, self.proxy_queue, self.feishu_client, bit_port)
         self.api_thread.start()
 
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.port_input.setEnabled(False)
-        self.group_combo.setEnabled(False)
+        # 分组下拉框保持可用，允许运行时切换分组
         self.status_label.setText("当前状态：运行中")
         self.status_timer.start()
 
@@ -221,7 +243,24 @@ class BitWindowPoolGUI(QMainWindow):
         self.append_result("  - POST /api/window/take （消费窗口）")
         self.append_result("  - GET  /api/pool/status （查询状态）")
 
+    def on_group_changed(self, new_group_name):
+        """分组下拉框变化时，同步更新窗口池的分组"""
+        new_group_name = (new_group_name or "").strip()
+        if not new_group_name:
+            return
+        if self.manager is None:
+            return
+        if new_group_name == self.manager.group_name:
+            return
+        with self.manager.lock:
+            self.manager.group_name = new_group_name
+            # 清空旧的 idle_pool，下一次轮询会按新分组重新拉取
+            self.manager.idle_pool.clear()
+        self.append_result(f"\n🔄 已切换分组到：{new_group_name}")
+
     def on_stop_click(self):
+        if self.proxy_scheduler:
+            self.proxy_scheduler.stop()
         if self.manager:
             self.manager.stop()
         if self.manager_thread:
@@ -233,6 +272,9 @@ class BitWindowPoolGUI(QMainWindow):
         self.group_combo.setEnabled(True)
         self.status_label.setText("当前状态：已停止")
         self.status_timer.stop()
+        self.proxy_queue = None
+        self.feishu_client = None
+        self.proxy_scheduler = None
 
         self.append_result("\n✅ 窗口池管理器已停止")
 
@@ -249,6 +291,8 @@ class BitWindowPoolGUI(QMainWindow):
     def closeEvent(self, event):
         if self.status_timer:
             self.status_timer.stop()
+        if self.proxy_scheduler:
+            self.proxy_scheduler.stop()
         if self.manager:
             self.manager.stop()
         if self.manager_thread and self.manager_thread.isRunning():

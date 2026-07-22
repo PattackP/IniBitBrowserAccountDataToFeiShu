@@ -5,6 +5,12 @@ import os
 
 BIT_BROWSER_PORT = 54345
 
+# 飞书表格配置（用于维护代理队列）
+FEISHU_APP_ID = "cli_a9f11298ecb85bd7"
+FEISHU_APP_SECRET = "qn7gh7ggMCLcpXEfxzONheu1wHZysMkW"
+FEISHU_SPREADSHEET_TOKEN = "ZqHDwTs29iLeZbkegq5cd83Snlc"
+FEISHU_SHEET_ID = "ab86d4"
+
 BIT_GROUP_NAME = "mkaccount001-API默认分组"
 
 TARGET_WINDOW_COUNT = 20
@@ -12,7 +18,9 @@ TARGET_WINDOW_COUNT = 20
 POLL_INTERVAL = 5
 
 API_HOST = "127.0.0.1"
-API_PORT = 5000
+# 选择一个不在常用端口范围内的端口，避免跟其他应用冲突
+# 范围 54321 ~ 54400 通常未被占用，且和比特浏览器端口（54345）相邻便于记忆
+API_PORT = 54399
 
 BIT_BASE_URL = "http://127.0.0.1:{port}"
 

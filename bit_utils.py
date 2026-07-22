@@ -83,3 +83,35 @@ def create_bit_window(name, group_name, bit_port=BIT_BROWSER_PORT):
         return None, f"调用比特接口失败：{str(e)}"
     except Exception as e:
         return None, f"调用比特接口失败：{str(e)}"
+
+
+def set_window_proxy(window_id, proxy, bit_port=BIT_BROWSER_PORT, remark="已设置完代理"):
+    """调用比特 /browser/update/partial 接口，为已存在的窗口设置 SOCKS5 代理，同时写入备注
+    代理字符串格式：host:port:user:pass
+    返回 (None, None) 表示成功，或 (None, error_msg) 表示失败
+    """
+    try:
+        parts = (proxy or "").strip().split(":")
+        if len(parts) < 4:
+            return None, f"代理格式错误，应为 host:port:user:pass，实际：{proxy}"
+        host, port, proxy_user, proxy_password = parts[0], parts[1], parts[2], parts[3]
+
+        url = f"http://127.0.0.1:{bit_port}/browser/update/partial"
+        request_body = {
+            "ids": [window_id],
+            "remark": remark,
+            "proxyMethod": 2,
+            "proxyType": "socks5",
+            "host": host,
+            "port": int(port),
+            "proxyUserName": proxy_user,
+            "proxyPassword": proxy_password,
+        }
+        response = requests.post(url, json=request_body, timeout=30)
+        response.raise_for_status()
+        result = response.json()
+        if result.get("success"):
+            return None, None
+        return None, f"比特接口返回错误：{result.get('msg', '未知错误')}"
+    except Exception as e:
+        return None, f"调用比特接口失败：{str(e)}"
