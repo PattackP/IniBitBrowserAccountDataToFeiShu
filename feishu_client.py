@@ -137,3 +137,25 @@ class FeishuClient:
         if result.get("code") != 0:
             raise RuntimeError(f"更新飞书单元格失败: {result}")
         return True
+
+    def clear_proxy_columns(self, start_row=2, end_row=1000):
+        """清空 D:E 列指定范围（默认从第 2 行到第 1000 行，A:C 不动）
+        返回实际写入的行数（updatedRows），失败抛出异常
+        """
+        cell_range = f"{self.sheet_id}!D{start_row}:E{end_row}"
+        # 用 batch_put 一次性写入 2 列空值，飞书要求 values 行数与范围一致
+        # 这里写入一对空字符串表示清空
+        blank_rows = [["", ""] for _ in range(end_row - start_row + 1)]
+        url = VALUES_PUT_URL.format(spreadsheet_token=self.spreadsheet_token)
+        payload = {
+            "valueRange": {
+                "range": cell_range,
+                "values": blank_rows,
+            }
+        }
+        resp = requests.put(url, headers=self._auth_headers(), json=payload, timeout=30)
+        resp.raise_for_status()
+        result = resp.json()
+        if result.get("code") != 0:
+            raise RuntimeError(f"清空飞书 D:E 列失败: {result}")
+        return result.get("data", {}).get("updatedRows", 0)

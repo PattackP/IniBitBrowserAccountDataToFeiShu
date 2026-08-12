@@ -17,7 +17,8 @@ TARGET_WINDOW_COUNT = 20
 
 POLL_INTERVAL = 5
 
-API_HOST = "127.0.0.1"
+# 监听所有网卡，便于局域网内其他机器（如影刀虚拟机）访问
+API_HOST = "0.0.0.0"
 # 选择一个不在常用端口范围内的端口，避免跟其他应用冲突
 # 范围 54321 ~ 54400 通常未被占用，且和比特浏览器端口（54345）相邻便于记忆
 API_PORT = 54399
@@ -27,7 +28,8 @@ BIT_BASE_URL = "http://127.0.0.1:{port}"
 BIT_CREATE_WINDOW_URL = f"{BIT_BASE_URL}/browser/update"
 BIT_GET_GROUP_WINDOWS_URL = f"{BIT_BASE_URL}/browser/group/list"
 
-ABORT_IMAGE = True
+# 已不再使用（创建窗口时改为加载图片），保留为兼容旧代码的默认值
+ABORT_IMAGE = False
 ABORT_IMAGE_MAX_SIZE = 0
 
 BROWSER_FINGERPRINT = {

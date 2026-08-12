@@ -2,7 +2,7 @@
 #window_pool_manager.py
 import time
 import threading
-from bit_utils import get_group_windows, create_bit_window
+from bit_utils import get_group_windows, create_bit_window, mark_window_allocated, remark_has_allocated
 
 
 class WindowPoolManager:
@@ -38,8 +38,17 @@ class WindowPoolManager:
             self.last_error = err
             return
 
-        # 与本地 idle 池对比
-        remote_ids = {w.get("id"): w.get("name", "") for w in (windows or [])}
+        # total_count 用远端全量（含已分配），用于判断"是否需要补充新窗口"
+        all_windows = windows or []
+        total_count = len(all_windows)
+
+        # 过滤掉已被标记为"已分配"的窗口（避免被其他机器 take 走）
+        available_windows = [
+            w for w in all_windows
+            if not remark_has_allocated(w.get("remark", ""))
+        ]
+        # 与本地 idle 池对比（只对未分配的窗口做对比）
+        remote_ids = {w.get("id"): w.get("name", "") for w in available_windows}
 
         with self.lock:
             # 移除本地已不存在的窗口（被用户删除的）
@@ -53,11 +62,9 @@ class WindowPoolManager:
                 if wid not in self.idle_pool:
                     self.idle_pool[wid] = wname
 
-            current_count = len(remote_ids)
-
-        # 数量不足时补充
-        if current_count < self.target_count:
-            need_create = self.target_count - current_count
+        # 数量不足时补充：用远端全量判断（包含已分配的窗口）
+        if total_count < self.target_count:
+            need_create = self.target_count - total_count
             self.last_error = f"需要补充 {need_create} 个窗口"
             for i in range(need_create):
                 if not self.is_running:
@@ -75,13 +82,23 @@ class WindowPoolManager:
             self.last_error = ""
 
     def take_window(self):
-        """消费一个空闲窗口，返回 (window_id, window_name) 或 (None, error_msg)"""
+        """消费一个空闲窗口，返回 (window_id, window_name) 或 (None, error_msg)
+        取出后会立即在比特浏览器把窗口备注标为"已分配"，
+        这样其他机器在下次 check 时就不会再把这个窗口加回空闲池。
+        """
         with self.lock:
             if not self.idle_pool:
                 return None, "当前没有空闲窗口，请等待补充"
-            # 取第一个空闲窗口
             window_id = next(iter(self.idle_pool))
             window_name = self.idle_pool.pop(window_id)
+
+        # 取出后立即标记"已分配"，避免被其他机器的 check_and_supplement 重新加回池
+        # 即使标记失败（比特 API 暂时不可用），其他机器下一次 take 也只会再尝试同一个 id，
+        # 此时 set_window_proxy 的覆盖会把"已分配"标记补上
+        mark_err = mark_window_allocated(window_id, self.bit_port)
+        if mark_err:
+            # 标记失败不阻塞 take，但记录到 last_error
+            self.last_error = f"take 窗口 {window_id} 后标记已分配失败: {mark_err}"
         return (window_id, window_name), None
 
     def get_status(self):
